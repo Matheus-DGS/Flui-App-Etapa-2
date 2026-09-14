@@ -1,129 +1,221 @@
 import React from "react";
-import { View, Text, StyleSheet, Pressable } from "react-native";
-import Animated, { SlideInDown, SlideOutDown } from "react-native-reanimated";
+import { View, Text, StyleSheet, Pressable, useWindowDimensions } from "react-native";
+import Animated, {
+  SlideInDown,
+  SlideOutDown,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { colors } from "../theme/colors";
 import { type as typography } from "../theme/typography";
-import { spacing, radius, minTouchTarget } from "../theme/spacing";
+import { spacing, radius, minTouchTarget, shadow } from "../theme/spacing";
+import { spring } from "../theme/motion";
+import { STATUS } from "../data/mockData";
+import {
+  formatDistance,
+  formatMinutes,
+  formatPricePerKwh,
+  isPointCompatible,
+  maxPower,
+  totalAvailable,
+  totalConnectors,
+} from "../utils/charging";
+import { useMotion } from "../utils/accessibility";
 import StatusBadge from "./StatusBadge";
 import PrimaryButton from "./PrimaryButton";
-import { STATUS } from "../data/mockData";
+import FavoriteButton from "./FavoriteButton";
+import { StarRatingDisplay } from "./StarRating";
+import ScoreRing from "./ScoreRing";
 
-export default function PointPreviewCard({ point, onClose, onViewDetails }) {
+// Prévia do ponto sobre o mapa: tudo que o motorista precisa para decidir
+// "vou ou não vou" sem sair do mapa — status, vagas livres, potência,
+// preço, nota da comunidade, FluiScore e o tempo estimado para o carro
+// dele. Arrastar para baixo fecha (além do botão ✕).
+export default function PointPreviewCard({
+  point,
+  summary,
+  estimate,
+  vehicle,
+  onClose,
+  onViewDetails,
+  onDirections,
+  bottomOffset = 0,
+}) {
+  const { width } = useWindowDimensions();
+  const { reduceMotion, anim } = useMotion();
+  const translateY = useSharedValue(0);
+
+  const pan = Gesture.Pan()
+    .activeOffsetY(10)
+    .onUpdate((e) => {
+      translateY.value = Math.max(0, e.translationY);
+    })
+    .onEnd((e) => {
+      if (e.translationY > 80 || e.velocityY > 800) {
+        runOnJS(onClose)();
+      } else {
+        translateY.value = withSpring(0, spring.snappy);
+      }
+    });
+
+  const dragStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translateY.value }] }));
+
   if (!point) return null;
 
-  const maxPower = Math.max(...point.connectors.map((c) => c.powerKw));
-  const availableCount = point.connectors.reduce((sum, c) => sum + c.available, 0);
-  const totalCount = point.connectors.reduce((sum, c) => sum + c.total, 0);
+  const compatible = isPointCompatible(vehicle, point);
+  const isWide = width >= 768;
 
   return (
     <Animated.View
-      entering={SlideInDown.springify().damping(18).mass(0.9)}
-      exiting={SlideOutDown.duration(180)}
-      style={styles.card}
+      entering={anim(SlideInDown.springify().damping(18).mass(0.9))}
+      exiting={anim(SlideOutDown.duration(200))}
+      style={[styles.wrap, { bottom: bottomOffset + spacing.md }, isWide && styles.wrapWide]}
     >
-      <View style={styles.handle} />
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[styles.card, reduceMotion ? null : dragStyle]} accessibilityViewIsModal={false}>
+          <View style={styles.handle} importantForAccessibility="no" />
 
-      <View style={styles.headerRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={1} allowFontScaling>
-            {point.name}
-          </Text>
-          <Text style={[typography.body, { color: colors.textSecondary, marginTop: 2 }]} numberOfLines={1} allowFontScaling>
-            {point.address}
-          </Text>
-        </View>
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[typography.h3, { color: colors.textPrimary }]}
+                numberOfLines={2}
+                allowFontScaling
+                accessibilityRole="header"
+              >
+                {point.name}
+              </Text>
+              <Text
+                style={[typography.body, { color: colors.textSecondary, marginTop: 2 }]}
+                numberOfLines={1}
+                allowFontScaling
+              >
+                {formatDistance(point.distanceKm)} · {point.address.split("—")[0].trim()}
+              </Text>
+            </View>
+            <FavoriteButton point={point} />
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [styles.closeBtn, pressed && { backgroundColor: colors.backgroundAlt }]}
+              accessibilityRole="button"
+              accessibilityLabel="Fechar prévia do ponto"
+            >
+              <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
+            </Pressable>
+          </View>
 
-        <Pressable
-          onPress={onClose}
-          hitSlop={10}
-          style={styles.closeBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Fechar prévia do ponto"
-        >
-          <MaterialCommunityIcons name="close" size={20} color={colors.textSecondary} />
-        </Pressable>
-      </View>
+          <View style={styles.statsRow}>
+            <View style={{ flex: 1 }}>
+              <View style={styles.metaRow}>
+                <StatusBadge status={point.status} label={STATUS[point.status]?.label} size="sm" />
+                <Meta icon="ev-station" text={`${totalAvailable(point)}/${totalConnectors(point)} livres`} />
+                <Meta icon="lightning-bolt-outline" text={`até ${maxPower(point)} kW`} />
+                <Meta icon="cash" text={formatPricePerKwh(point.pricePerKwh)} />
+              </View>
+              <View style={{ marginTop: spacing.sm }}>
+                <StarRatingDisplay value={summary?.average || 0} count={summary?.count || 0} size={14} />
+              </View>
+            </View>
+            {summary?.count > 0 && <ScoreRing score={summary.score} size={54} stroke={5} />}
+          </View>
 
-      <View style={styles.metaRow}>
-        <StatusBadge status={point.status} label={STATUS[point.status]?.label} size="sm" />
-        <View style={styles.metaItem}>
-          <MaterialCommunityIcons name="lightning-bolt-outline" size={14} color={colors.textSecondary} />
-          <Text style={[typography.caption, styles.metaText]} allowFontScaling>
-            até {maxPower} kW
-          </Text>
-        </View>
-        <View style={styles.metaItem}>
-          <MaterialCommunityIcons name="ev-station" size={14} color={colors.textSecondary} />
-          <Text style={[typography.caption, styles.metaText]} allowFontScaling>
-            {availableCount}/{totalCount} livres
-          </Text>
-        </View>
-        <View style={styles.metaItem}>
-          <MaterialCommunityIcons name="map-marker-distance" size={14} color={colors.textSecondary} />
-          <Text style={[typography.caption, styles.metaText]} allowFontScaling>
-            {point.distanceKm} km
-          </Text>
-        </View>
-      </View>
+          {vehicle && (
+            <View style={[styles.estimate, !compatible && styles.estimateBad]} accessible>
+              <MaterialCommunityIcons
+                name={compatible ? "car-electric" : "power-plug-off-outline"}
+                size={18}
+                color={compatible ? colors.primaryDark : colors.danger}
+              />
+              <Text
+                style={[
+                  typography.bodyStrong,
+                  { color: compatible ? colors.primaryDark : colors.danger, marginLeft: spacing.sm, flex: 1 },
+                ]}
+                allowFontScaling
+              >
+                {compatible && estimate
+                  ? `≈ ${formatMinutes(estimate.minutes)} · R$ ${estimate.cost.toFixed(2).replace(".", ",")} para seu ${vehicle.model}`
+                  : `Nenhum conector compatível com seu ${vehicle.model}`}
+              </Text>
+            </View>
+          )}
 
-      <PrimaryButton
-        label="Ver detalhes completos"
-        onPress={() => onViewDetails(point.id)}
-        style={{ marginTop: spacing.md }}
-        accessibilityHint="Abre a ficha completa deste ponto de recarga"
-      />
+          <View style={styles.actions}>
+            <PrimaryButton
+              label="Rota"
+              variant="outline"
+              icon={(c) => <MaterialCommunityIcons name="navigation-variant-outline" size={18} color={c} />}
+              onPress={() => onDirections(point)}
+              style={{ flex: 1, marginRight: spacing.sm, paddingHorizontal: spacing.md }}
+              accessibilityLabel={`Traçar rota até ${point.name}`}
+              accessibilityHint="Abre o app de mapas do celular com a rota"
+            />
+            <PrimaryButton
+              label="Ver ficha completa"
+              onPress={() => onViewDetails(point.id)}
+              style={{ flex: 1.6, paddingHorizontal: spacing.md }}
+              accessibilityHint="Abre a ficha com conectores, movimento do dia e avaliações"
+            />
+          </View>
+        </Animated.View>
+      </GestureDetector>
     </Animated.View>
   );
 }
 
+function Meta({ icon, text }) {
+  return (
+    <View style={styles.meta}>
+      <MaterialCommunityIcons name={icon} size={14} color={colors.textSecondary} />
+      <Text style={[typography.caption, { color: colors.textSecondary, marginLeft: 3 }]} allowFontScaling>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  wrap: { position: "absolute", left: spacing.md, right: spacing.md },
+  wrapWide: { left: undefined, right: spacing.lg, width: 420 },
   card: {
-    position: "absolute",
-    left: spacing.lg,
-    right: spacing.lg,
-    bottom: spacing.lg,
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.lg,
-    shadowColor: colors.shadow,
-    shadowOpacity: 1,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 8,
+    paddingTop: spacing.sm,
+    ...shadow.lg,
   },
   handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.borderStrong,
     alignSelf: "center",
-    marginBottom: spacing.md,
+    marginBottom: spacing.sm,
   },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-  },
+  headerRow: { flexDirection: "row", alignItems: "flex-start" },
   closeBtn: {
-    width: minTouchTarget - 12,
-    height: minTouchTarget - 12,
+    width: minTouchTarget,
+    height: minTouchTarget,
+    borderRadius: minTouchTarget / 2,
     alignItems: "center",
     justifyContent: "center",
+    marginRight: -spacing.sm,
   },
-  metaRow: {
+  statsRow: { flexDirection: "row", alignItems: "center", marginTop: spacing.sm },
+  metaRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.md },
+  meta: { flexDirection: "row", alignItems: "center" },
+  estimate: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     marginTop: spacing.md,
-    gap: spacing.sm,
+    backgroundColor: colors.primaryLight,
+    borderRadius: radius.sm,
+    padding: spacing.sm,
   },
-  metaItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginRight: spacing.md,
-  },
-  metaText: {
-    color: colors.textSecondary,
-    marginLeft: 4,
-  },
+  estimateBad: { backgroundColor: colors.dangerLight },
+  actions: { flexDirection: "row", marginTop: spacing.md },
 });

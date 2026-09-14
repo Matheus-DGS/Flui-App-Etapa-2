@@ -1,69 +1,75 @@
 import React from "react";
-import { Pressable, Text, StyleSheet, ActivityIndicator } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import * as Haptics from "expo-haptics";
+import { Text, StyleSheet, ActivityIndicator } from "react-native";
 import { colors } from "../theme/colors";
 import { type as typography } from "../theme/typography";
 import { spacing, radius, minTouchTarget } from "../theme/spacing";
+import haptics from "../utils/haptics";
+import PressableScale from "./PressableScale";
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const VARIANTS = {
+  primary: { container: { backgroundColor: colors.primaryDark }, text: colors.white },
+  outline: {
+    container: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.primaryDark },
+    text: colors.primaryDark,
+  },
+  ghost: { container: { backgroundColor: "transparent" }, text: colors.textPrimary },
+  ghostOnDark: { container: { backgroundColor: "transparent" }, text: colors.textOnDark },
+  soft: { container: { backgroundColor: colors.primaryLight }, text: colors.primaryDark },
+  dark: { container: { backgroundColor: colors.surfaceDark }, text: colors.textOnDark },
+  danger: { container: { backgroundColor: colors.dangerLight }, text: colors.danger },
+};
 
 export default function PrimaryButton({
   label,
   onPress,
-  variant = "primary", // "primary" | "outline" | "ghost"
+  variant = "primary", // "primary" | "outline" | "ghost" | "soft" | "dark" | "danger"
   icon,
   loading = false,
   disabled = false,
+  accessibilityLabel,
   accessibilityHint,
+  size = "md",
   style,
 }) {
-  const scale = useSharedValue(1);
+  const v = VARIANTS[variant] || VARIANTS.primary;
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
-
-  const handlePressIn = () => {
-    scale.value = withTiming(0.96, { duration: 90 });
-  };
-  const handlePressOut = () => {
-    scale.value = withTiming(1, { duration: 140 });
-  };
   const handlePress = () => {
     if (disabled || loading) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    haptics.light();
     onPress?.();
   };
 
-  const variantStyle =
-    variant === "outline" ? styles.outline : variant === "ghost" ? styles.ghost : styles.primary;
-  const textColor =
-    variant === "primary" ? colors.white : variant === "outline" ? colors.primaryDark : colors.textPrimary;
+  const renderIcon = typeof icon === "function" ? icon(v.text) : icon;
 
   return (
-    <AnimatedPressable
+    <PressableScale
       onPress={handlePress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
       disabled={disabled || loading}
-      style={[styles.base, variantStyle, disabled && styles.disabled, animatedStyle, style]}
+      style={[styles.base, size === "lg" && styles.lg, v.container, disabled && styles.disabled, style]}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel || label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
       {loading ? (
-        <ActivityIndicator color={textColor} />
+        <ActivityIndicator color={v.text} />
       ) : (
         <>
-          {icon}
-          <Text style={[typography.bodyStrong, { color: textColor, marginLeft: icon ? 8 : 0 }]} allowFontScaling>
-            {label}
-          </Text>
+          {renderIcon}
+          {!!label && (
+            <Text
+              style={[
+                typography.bodyStrong,
+                { color: v.text, marginLeft: renderIcon ? 8 : 0, textAlign: "center", flexShrink: 1 },
+              ]}
+              allowFontScaling
+            >
+              {label}
+            </Text>
+          )}
         </>
       )}
-    </AnimatedPressable>
+    </PressableScale>
   );
 }
 
@@ -74,20 +80,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.sm,
     borderRadius: radius.md,
   },
-  primary: {
-    backgroundColor: colors.primary,
-  },
-  outline: {
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-  },
-  ghost: {
-    backgroundColor: "transparent",
-  },
-  disabled: {
-    opacity: 0.5,
-  },
+  lg: { minHeight: 52 },
+  disabled: { opacity: 0.45 },
 });

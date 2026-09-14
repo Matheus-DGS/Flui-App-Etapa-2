@@ -1,59 +1,111 @@
 import React from "react";
-import { View, Text, StyleSheet, Modal, Pressable, ScrollView } from "react-native";
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
+import { View, Text, StyleSheet, ScrollView, Switch } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { colors } from "../theme/colors";
 import { type as typography } from "../theme/typography";
 import { spacing, radius, minTouchTarget } from "../theme/spacing";
 import FilterChip from "./FilterChip";
 import PrimaryButton from "./PrimaryButton";
+import BottomSheet from "./BottomSheet";
+import QuickModes from "./QuickModes";
 import {
   CONNECTOR_TYPES,
   POWER_BANDS,
   AMENITIES,
   HOURS_FILTERS,
+  SORT_OPTIONS,
+  MIN_RATING_OPTIONS,
+  MAX_PRICE_OPTIONS,
 } from "../data/mockData";
+import { toggleQuickMode } from "../utils/filterPoints";
+import haptics from "../utils/haptics";
 
 function toggleInArray(array, id) {
   return array.includes(id) ? array.filter((v) => v !== id) : [...array, id];
 }
 
-export default function FilterSheet({ visible, filters, onChange, onClose, onClear, resultCount }) {
-  if (!visible) return null;
-
+// Painel de filtros, organizado da decisão mais "pessoal" para a mais técnica:
+// 1. Modos rápidos (intenção) → 2. Para o seu carro → 3. Ordenar
+// 4. Conector/potência → 5. Nota/preço → 6. Horário → 7. Comodidades.
+// O botão principal mostra, ao vivo, quantos pontos o filtro vai retornar.
+export default function FilterSheet({
+  visible,
+  filters,
+  onChange,
+  onClose,
+  onClear,
+  resultCount,
+  vehicle,
+  onConfigureVehicle,
+}) {
   const update = (patch) => onChange({ ...filters, ...patch });
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-      <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Fechar filtros" accessibilityRole="button" />
-      </Animated.View>
-
-      <Animated.View
-        entering={SlideInDown.springify().damping(20).mass(0.9)}
-        exiting={SlideOutDown.duration(180)}
-        style={styles.sheet}
-      >
-        <View style={styles.handle} />
-        <View style={styles.headerRow}>
-          <Text style={[typography.h2, { color: colors.textPrimary }]} allowFontScaling>
-            Filtrar busca
-          </Text>
-          <Pressable
+    <BottomSheet
+      visible={visible}
+      onClose={onClose}
+      title="Filtrar e ordenar"
+      subtitle="Os filtros valem para o mapa e para a busca"
+      footer={
+        <View style={styles.footerRow}>
+          <PrimaryButton
+            label="Limpar"
+            variant="ghost"
+            onPress={onClear}
+            style={{ flex: 1, marginRight: spacing.sm }}
+            accessibilityLabel="Limpar todos os filtros"
+          />
+          <PrimaryButton
+            label={resultCount === 0 ? "Nenhum ponto" : `Ver ${resultCount} ${resultCount === 1 ? "ponto" : "pontos"}`}
             onPress={onClose}
-            hitSlop={10}
-            style={styles.closeBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Fechar filtros"
-          >
-            <MaterialCommunityIcons name="close" size={22} color={colors.textSecondary} />
-          </Pressable>
+            style={{ flex: 2 }}
+            accessibilityHint="Fecha os filtros e mostra os resultados"
+          />
         </View>
+      }
+    >
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing.md }}>
+        <Section title="Modos rápidos" first>
+          <QuickModes filters={filters} onToggle={(id) => onChange(toggleQuickMode(filters, id))} />
+        </Section>
 
-        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
-          <Text style={[typography.bodyStrong, styles.sectionTitle]} allowFontScaling>
-            Tipo de conector
-          </Text>
+        <Section title="Para você">
+          <ToggleRow
+            icon="car-electric"
+            label={vehicle ? `Compatível com meu ${vehicle.model}` : "Compatível com meu carro"}
+            description={
+              vehicle ? "Esconde pontos sem conector para o seu carro" : "Cadastre seu carro no Perfil para usar"
+            }
+            value={filters.compatibleOnly}
+            disabled={!vehicle}
+            onChange={(v) => update({ compatibleOnly: v })}
+            onDisabledPress={onConfigureVehicle}
+          />
+          <ToggleRow
+            icon="check-circle-outline"
+            label="Só disponíveis agora"
+            description="Esconde pontos ocupados ou em manutenção"
+            value={filters.onlyAvailable}
+            onChange={(v) => update({ onlyAvailable: v })}
+          />
+        </Section>
+
+        <Section title="Ordenar por">
+          <View style={styles.chipsRow} accessibilityRole="radiogroup">
+            {SORT_OPTIONS.map((o) => (
+              <FilterChip
+                key={o.id}
+                label={o.label}
+                icon={o.icon}
+                selected={filters.sortBy === o.id}
+                onToggle={() => update({ sortBy: o.id })}
+                accessibilityHint="Toque para ordenar os resultados assim"
+              />
+            ))}
+          </View>
+        </Section>
+
+        <Section title="Tipo de conector">
           <View style={styles.chipsRow}>
             {CONNECTOR_TYPES.map((c) => (
               <FilterChip
@@ -64,10 +116,9 @@ export default function FilterSheet({ visible, filters, onChange, onClose, onCle
               />
             ))}
           </View>
+        </Section>
 
-          <Text style={[typography.bodyStrong, styles.sectionTitle]} allowFontScaling>
-            Potência
-          </Text>
+        <Section title="Potência">
           <View style={styles.chipsRow}>
             {POWER_BANDS.map((b) => (
               <FilterChip
@@ -78,10 +129,36 @@ export default function FilterSheet({ visible, filters, onChange, onClose, onCle
               />
             ))}
           </View>
+        </Section>
 
-          <Text style={[typography.bodyStrong, styles.sectionTitle]} allowFontScaling>
-            Horário de funcionamento
-          </Text>
+        <Section title="Avaliação da comunidade">
+          <View style={styles.chipsRow}>
+            {MIN_RATING_OPTIONS.map((o) => (
+              <FilterChip
+                key={o.id}
+                label={o.label}
+                icon={o.id ? "star" : undefined}
+                selected={filters.minRating === o.id}
+                onToggle={() => update({ minRating: o.id })}
+              />
+            ))}
+          </View>
+        </Section>
+
+        <Section title="Preço por kWh">
+          <View style={styles.chipsRow}>
+            {MAX_PRICE_OPTIONS.map((o) => (
+              <FilterChip
+                key={String(o.id)}
+                label={o.label}
+                selected={filters.maxPrice === o.id}
+                onToggle={() => update({ maxPrice: o.id })}
+              />
+            ))}
+          </View>
+        </Section>
+
+        <Section title="Horário de funcionamento">
           <View style={styles.chipsRow}>
             {HOURS_FILTERS.map((h) => (
               <FilterChip
@@ -92,88 +169,82 @@ export default function FilterSheet({ visible, filters, onChange, onClose, onCle
               />
             ))}
           </View>
+        </Section>
 
-          <Text style={[typography.bodyStrong, styles.sectionTitle]} allowFontScaling>
-            Comodidades próximas
-          </Text>
-          <View style={[styles.chipsRow, { marginBottom: spacing.lg }]}>
+        <Section title="Comodidades próximas">
+          <View style={styles.chipsRow}>
             {AMENITIES.map((a) => (
               <FilterChip
                 key={a.id}
                 label={a.label}
+                icon={a.icon}
                 selected={filters.amenities.includes(a.id)}
                 onToggle={() => update({ amenities: toggleInArray(filters.amenities, a.id) })}
               />
             ))}
           </View>
-        </ScrollView>
+        </Section>
+      </ScrollView>
+    </BottomSheet>
+  );
+}
 
-        <View style={styles.footerRow}>
-          <PrimaryButton label="Limpar filtros" variant="ghost" onPress={onClear} style={{ flex: 1, marginRight: spacing.sm }} />
-          <PrimaryButton
-            label={`Ver ${resultCount} ${resultCount === 1 ? "ponto" : "pontos"}`}
-            onPress={onClose}
-            style={{ flex: 1.4 }}
-            accessibilityHint="Fecha os filtros e mostra os resultados"
-          />
-        </View>
-      </Animated.View>
-    </Modal>
+function Section({ title, children, first }) {
+  return (
+    <View style={{ marginTop: first ? 0 : spacing.lg }}>
+      <Text style={[typography.bodyStrong, styles.sectionTitle]} accessibilityRole="header" allowFontScaling>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function ToggleRow({ icon, label, description, value, onChange, disabled, onDisabledPress }) {
+  return (
+    <View style={[styles.toggleRow, disabled && { opacity: 0.7 }]}>
+      <MaterialCommunityIcons name={icon} size={22} color={colors.primaryDark} />
+      <View style={{ flex: 1, marginHorizontal: spacing.md }}>
+        <Text style={[typography.bodyStrong, { color: colors.textPrimary }]} allowFontScaling>
+          {label}
+        </Text>
+        <Text
+          style={[typography.caption, { color: disabled ? colors.secondary : colors.textSecondary }]}
+          onPress={disabled ? onDisabledPress : undefined}
+          accessibilityRole={disabled ? "link" : undefined}
+          allowFontScaling
+        >
+          {description}
+        </Text>
+      </View>
+      <Switch
+        value={value}
+        disabled={disabled}
+        onValueChange={(v) => {
+          haptics.selection();
+          onChange(v);
+        }}
+        trackColor={{ false: colors.borderStrong, true: colors.primaryDark }}
+        thumbColor={colors.white}
+        accessibilityLabel={label}
+        accessibilityHint={description}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: colors.overlay,
-  },
-  sheet: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xl,
-    maxHeight: "86%",
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
-    alignSelf: "center",
-    marginVertical: spacing.sm,
-  },
-  headerRow: {
+  sectionTitle: { color: colors.textPrimary, marginBottom: spacing.sm },
+  chipsRow: { flexDirection: "row", flexWrap: "wrap" },
+  toggleRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: spacing.md,
-  },
-  closeBtn: {
-    width: minTouchTarget - 12,
-    height: minTouchTarget - 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sectionTitle: {
-    color: colors.textPrimary,
-    marginTop: spacing.md,
+    minHeight: minTouchTarget + 12,
+    backgroundColor: colors.background,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     marginBottom: spacing.sm,
   },
-  chipsRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
-  footerRow: {
-    flexDirection: "row",
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
+  footerRow: { flexDirection: "row" },
 });

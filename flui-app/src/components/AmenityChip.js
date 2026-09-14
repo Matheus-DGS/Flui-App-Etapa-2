@@ -11,12 +11,7 @@ export default function AmenityChip({ id }) {
   if (!amenity) return null;
 
   return (
-    <View
-      style={styles.chip}
-      accessible
-      accessibilityRole="text"
-      accessibilityLabel={`Comodidade: ${amenity.label}`}
-    >
+    <View style={styles.chip} accessible accessibilityRole="text" accessibilityLabel={`Comodidade: ${amenity.label}`}>
       <MaterialCommunityIcons name={amenity.icon} size={16} color={colors.primaryDark} />
       <Text style={[typography.label, styles.text]} allowFontScaling>
         {amenity.label}

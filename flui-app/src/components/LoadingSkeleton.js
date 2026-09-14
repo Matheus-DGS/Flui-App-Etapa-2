@@ -21,12 +21,9 @@ function SkeletonBlock({ width = "100%", height = 16, style }) {
   useEffect(() => {
     if (reduceMotion) return;
     opacity.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 650 }),
-        withTiming(0.5, { duration: 650 })
-      ),
+      withSequence(withTiming(1, { duration: 650 }), withTiming(0.5, { duration: 650 })),
       -1,
-      true
+      true,
     );
   }, [reduceMotion]);
 

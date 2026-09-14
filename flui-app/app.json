@@ -2,8 +2,8 @@
   "expo": {
     "name": "Flui",
     "slug": "flui-app",
-    "version": "2.0.0",
-    "orientation": "portrait",
+    "version": "3.0.0",
+    "orientation": "default",
     "userInterfaceStyle": "light",
     "backgroundColor": "#F6FAF9",
     "splash": {
@@ -11,7 +11,7 @@
     },
     "assetBundlePatterns": ["**/*"],
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "br.com.flui.app",
       "config": {
         "googleMapsApiKey": "COLOQUE_AQUI_SUA_CHAVE_IOS_GOOGLE_MAPS"
@@ -30,7 +30,9 @@
       "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "name": "Flui — recarga para veículos elétricos",
+      "themeColor": "#0B2B27"
     },
     "plugins": ["expo-font"]
   }

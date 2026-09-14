@@ -18,14 +18,22 @@ export function isOpenNow(operatingHours, now = new Date()) {
   if (!match) return true; // formato desconhecido: não bloqueia o ponto
 
   const start = parseHour(match[1]);
-  const end = parseHour(match[2]);
+  let end = parseHour(match[2]);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
+  if (end === 0) end = 24 * 60; // "05:00 – 00:00" = fecha à meia-noite
   if (end < start) {
     // funcionamento atravessa a meia-noite (ex.: 22:00 – 02:00)
     return nowMinutes >= start || nowMinutes <= end;
   }
   return nowMinutes >= start && nowMinutes <= end;
+}
+
+export function openStatusLabel(operatingHours, now = new Date()) {
+  if (isOpen24h(operatingHours)) return { open: true, label: "Aberto 24h" };
+  return isOpenNow(operatingHours, now)
+    ? { open: true, label: "Aberto agora" }
+    : { open: false, label: "Fechado agora" };
 }
 
 export default isOpenNow;

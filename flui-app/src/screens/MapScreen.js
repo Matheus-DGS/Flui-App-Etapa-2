@@ -1,164 +1,302 @@
-import React, { useRef, useState, useCallback } from "react";
+import React, { useRef, useState, useCallback, useMemo } from "react";
 import { View, StyleSheet, Pressable, Text } from "react-native";
-import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated, { FadeIn, FadeInDown, FadeOutUp } from "react-native-reanimated";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as Haptics from "expo-haptics";
 
 import { colors } from "../theme/colors";
 import { type as typography } from "../theme/typography";
-import { spacing, radius, minTouchTarget } from "../theme/spacing";
+import { spacing, radius, minTouchTarget, shadow } from "../theme/spacing";
 import { useFilters } from "../context/FiltersContext";
-import { announceForAccessibility } from "../utils/accessibility";
+import { useFavorites } from "../context/FavoritesContext";
+import { useReviews } from "../context/ReviewsContext";
+import { useSettings } from "../context/SettingsContext";
+import { useHistory } from "../context/HistoryContext";
+import { useToast } from "../context/ToastContext";
+import { announceForAccessibility, pluralize, useMotion } from "../utils/accessibility";
+import { isPointCompatible } from "../utils/charging";
+import { openDirections } from "../utils/directions";
+import haptics from "../utils/haptics";
+import { useResponsive } from "../utils/responsive";
+import { getPointById } from "../data/mockData";
 
-import MarkerPin from "../components/MarkerPin";
+import ChargerMap from "../components/map/ChargerMap";
 import PointPreviewCard from "../components/PointPreviewCard";
 import FilterSheet from "../components/FilterSheet";
-
-const INITIAL_REGION = {
-  latitude: -23.5695,
-  longitude: -46.6725,
-  latitudeDelta: 0.09,
-  longitudeDelta: 0.09,
-};
-
-// Estilo de mapa discreto, em harmonia com a paleta Flui (menos poluição
-// visual de POIs de terceiros, deixando os marcadores dos pontos de
-// recarga como o elemento visual dominante da tela).
-const MAP_STYLE = [
-  { elementType: "geometry", stylers: [{ color: "#EAF3F0" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#5B6E6A" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#F6FAF9" }] },
-  { featureType: "poi", stylers: [{ visibility: "off" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#FFFFFF" }] },
-  { featureType: "road.arterial", elementType: "geometry", stylers: [{ color: "#F0F5F3" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#CDEAE1" }] },
-  { featureType: "transit", stylers: [{ visibility: "off" }] },
-];
+import MapLegendSheet from "../components/MapLegendSheet";
+import BatterySheet from "../components/BatterySheet";
+import QuickModes from "../components/QuickModes";
+import { FilterCountBadge } from "../components/SearchBar";
 
 export default function MapScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const mapRef = useRef(null);
-  const { filters, setFilters, clearFilters, filteredPoints, activeFilterCount } = useFilters();
+  const { anim } = useMotion();
+  const { isWide } = useResponsive();
 
-  const [selectedPoint, setSelectedPoint] = useState(null);
-  const [filterSheetVisible, setFilterSheetVisible] = useState(false);
+  const {
+    filters,
+    setFilters,
+    clearFilters,
+    applyQuickMode,
+    filteredPoints,
+    activeFilterCount,
+    estimates,
+    totalPoints,
+  } = useFilters();
+  const { isFavorite } = useFavorites();
+  const { summaries } = useReviews();
+  const { vehicle, batteryPct, targetPct, updateSettings, reduceMotion } = useSettings();
+  const { logEvent } = useHistory();
+  const { showToast } = useToast();
+
+  const [selectedId, setSelectedId] = useState(null);
+  const [sheet, setSheet] = useState(null); // "filters" | "legend" | "battery" | null
+  const [headerHeight, setHeaderHeight] = useState(170);
+
+  const selectedPoint = selectedId ? getPointById(selectedId) : null;
 
   const handleSelectMarker = useCallback((point) => {
-    Haptics.selectionAsync().catch(() => {});
-    setSelectedPoint(point);
+    haptics.selection();
+    setSelectedId(point.id);
+    mapRef.current?.focusPoint(point);
   }, []);
 
   const handleRecenter = useCallback(() => {
-    mapRef.current?.animateToRegion(INITIAL_REGION, 450);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    haptics.light();
+    mapRef.current?.recenter();
+    announceForAccessibility("Mapa centralizado na sua região");
   }, []);
 
   const handleCloseFilters = () => {
-    setFilterSheetVisible(false);
-    announceForAccessibility(`${filteredPoints.length} pontos de recarga encontrados`);
+    setSheet(null);
+    announceForAccessibility(
+      `${pluralize(filteredPoints.length, "ponto de recarga encontrado", "pontos de recarga encontrados")}`,
+    );
   };
+
+  const handleDirections = (point) => {
+    haptics.medium();
+    logEvent("route", point.id);
+    openDirections(point);
+    showToast({ message: `Abrindo rota até ${point.name}`, icon: "navigation-variant" });
+  };
+
+  const isIncompatible = useCallback((point) => !!vehicle && !isPointCompatible(vehicle, point), [vehicle]);
+
+  const hasActiveFilters = activeFilterCount > 0;
+  const statusLine = useMemo(() => {
+    const available = filteredPoints.filter((p) => p.status === "available").length;
+    return `${pluralize(filteredPoints.length, "ponto", "pontos")} · ${available} ${available === 1 ? "disponível" : "disponíveis"}`;
+  }, [filteredPoints]);
 
   return (
     <View style={styles.container}>
-      <MapView
+      <ChargerMap
         ref={mapRef}
-        style={StyleSheet.absoluteFillObject}
-        provider={PROVIDER_GOOGLE}
-        initialRegion={INITIAL_REGION}
-        customMapStyle={MAP_STYLE}
-        showsUserLocation
-        showsMyLocationButton={false}
-        showsCompass={false}
-        onPress={() => setSelectedPoint(null)}
-        accessibilityLabel="Mapa com os pontos de recarga próximos"
-      >
-        {filteredPoints.map((point) => (
-          <Marker
-            key={point.id}
-            coordinate={{ latitude: point.lat, longitude: point.lng }}
-            onPress={() => handleSelectMarker(point)}
-            tracksViewChanges={false}
-            accessibilityLabel={`${point.name}, ${point.status === "available" ? "disponível" : point.status === "busy" ? "ocupado" : "em manutenção"}`}
-            accessibilityHint="Toque duas vezes para ver uma prévia deste ponto"
-          >
-            <MarkerPin
-              status={point.status}
-              isFastCharge={point.connectors.some((c) => c.powerKw >= 50)}
-              selected={selectedPoint?.id === point.id}
-            />
-          </Marker>
-        ))}
-      </MapView>
+        points={filteredPoints}
+        selectedId={selectedId}
+        isFavorite={isFavorite}
+        isIncompatible={isIncompatible}
+        onSelect={handleSelectMarker}
+        onPressMap={() => setSelectedId(null)}
+        topInset={headerHeight}
+        bottomInset={selectedPoint ? 220 : 0}
+        reduceMotion={reduceMotion}
+      />
 
-      <Animated.View entering={FadeIn.duration(320)} style={[styles.topOverlay, { paddingTop: insets.top + spacing.sm }]}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoDot}>
-            <MaterialCommunityIcons name="lightning-bolt" size={14} color={colors.white} />
+      {/* Cabeçalho flutuante: marca, carro/bateria, busca, filtros e modos rápidos */}
+      <Animated.View
+        entering={anim(FadeInDown.duration(380))}
+        style={[styles.topOverlay, { paddingTop: insets.top + spacing.sm }, isWide && styles.topOverlayWide]}
+        onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+        pointerEvents="box-none"
+      >
+        <View style={styles.brandRow} pointerEvents="box-none">
+          <View style={styles.brand} accessible accessibilityRole="header" accessibilityLabel="Flui, mapa de recarga">
+            <View style={styles.logoDot}>
+              <MaterialCommunityIcons name="lightning-bolt" size={15} color={colors.white} />
+            </View>
+            <Text style={[typography.h3, { color: colors.textPrimary, marginLeft: 8 }]} allowFontScaling>
+              Flui
+            </Text>
           </View>
-          <Text style={[typography.h3, { color: colors.textPrimary, marginLeft: 8 }]} allowFontScaling>
-            Flui
-          </Text>
+
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Pressable
+              onPress={() => (vehicle ? setSheet("battery") : navigation.navigate("ProfileTab"))}
+              style={({ pressed }) => [styles.vehiclePill, pressed && { opacity: 0.85 }]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                vehicle ? `${vehicle.model}, bateria em ${batteryPct} por cento` : "Informar meu carro"
+              }
+              accessibilityHint={
+                vehicle
+                  ? "Ajusta o nível da bateria para recalcular os tempos de recarga"
+                  : "Abre o perfil para escolher seu carro"
+              }
+            >
+              <MaterialCommunityIcons
+                name={
+                  vehicle
+                    ? batteryPct <= 20
+                      ? "battery-low"
+                      : batteryPct <= 50
+                        ? "battery-50"
+                        : "battery-80"
+                    : "car-electric-outline"
+                }
+                size={18}
+                color={vehicle && batteryPct <= 20 ? colors.danger : colors.primaryDark}
+              />
+              <Text
+                style={[typography.label, { color: colors.textPrimary, marginLeft: 6 }]}
+                numberOfLines={1}
+                allowFontScaling
+              >
+                {vehicle ? `${vehicle.model} · ${batteryPct}%` : "Meu carro"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSheet("legend")}
+              style={({ pressed }) => [styles.roundBtn, pressed && { opacity: 0.8 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Legenda do mapa"
+            >
+              <MaterialCommunityIcons name="information-outline" size={20} color={colors.textPrimary} />
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.searchRow}>
           <Pressable
             onPress={() => navigation.navigate("Search")}
-            style={styles.fakeSearchBar}
-            accessibilityRole="button"
+            style={({ pressed }) => [styles.fakeSearchBar, pressed && { backgroundColor: colors.backgroundAlt }]}
+            accessibilityRole="search"
             accessibilityLabel="Buscar pontos de recarga"
-            accessibilityHint="Abre a tela de busca por nome ou endereço"
+            accessibilityHint="Abre a busca em lista, por nome, endereço ou operador"
           >
             <MaterialCommunityIcons name="magnify" size={20} color={colors.textSecondary} />
-            <Text style={[typography.bodyLg, { color: colors.textMuted, marginLeft: spacing.sm }]} allowFontScaling numberOfLines={1}>
+            <Text
+              style={[typography.bodyLg, { color: colors.textMuted, marginLeft: spacing.sm, flex: 1 }]}
+              allowFontScaling
+              numberOfLines={1}
+            >
               Buscar ponto de recarga…
             </Text>
+            <MaterialCommunityIcons name="format-list-bulleted" size={20} color={colors.textSecondary} />
           </Pressable>
 
           <Pressable
-            onPress={() => setFilterSheetVisible(true)}
-            style={styles.filterBtn}
+            onPress={() => {
+              haptics.light();
+              setSheet("filters");
+            }}
+            style={({ pressed }) => [styles.filterBtn, pressed && { opacity: 0.85 }]}
             accessibilityRole="button"
-            accessibilityLabel={activeFilterCount > 0 ? `Filtros, ${activeFilterCount} ativos` : "Filtros"}
-            accessibilityHint="Abre as opções de filtro de busca direto no mapa"
+            accessibilityLabel={hasActiveFilters ? `Filtros, ${activeFilterCount} ativos` : "Filtros"}
+            accessibilityHint="Abre filtros e ordenação direto no mapa"
           >
             <MaterialCommunityIcons name="tune-variant" size={20} color={colors.white} />
-            {activeFilterCount > 0 && (
-              <View style={styles.filterBadge}>
-                <Text style={styles.filterBadgeText} allowFontScaling>
-                  {activeFilterCount}
-                </Text>
-              </View>
-            )}
+            <FilterCountBadge count={activeFilterCount} />
           </Pressable>
         </View>
+
+        <View style={{ marginTop: spacing.sm, marginHorizontal: -spacing.lg }}>
+          <QuickModes
+            filters={filters}
+            onToggle={(id) => {
+              applyQuickMode(id);
+              setSelectedId(null);
+            }}
+            variant="floating"
+            contentStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}
+          />
+        </View>
+
+        {hasActiveFilters && (
+          <Animated.View
+            entering={anim(FadeIn.duration(200))}
+            exiting={anim(FadeOutUp.duration(160))}
+            style={styles.resultPill}
+          >
+            <Text
+              style={[typography.label, { color: colors.textOnDark }]}
+              accessibilityLiveRegion="polite"
+              allowFontScaling
+            >
+              {filteredPoints.length === 0 ? `Nenhum de ${totalPoints} pontos` : statusLine}
+            </Text>
+            <Pressable
+              onPress={() => {
+                haptics.light();
+                clearFilters();
+                announceForAccessibility("Filtros limpos");
+              }}
+              style={styles.clearBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Limpar filtros"
+            >
+              <Text style={[typography.bodyStrong, { color: colors.primary }]} allowFontScaling>
+                Limpar
+              </Text>
+            </Pressable>
+          </Animated.View>
+        )}
       </Animated.View>
 
-      <Pressable
-        onPress={handleRecenter}
-        style={[styles.recenterBtn, { bottom: (selectedPoint ? 190 : spacing.xl) + insets.bottom }]}
-        accessibilityRole="button"
-        accessibilityLabel="Centralizar mapa na região inicial"
-      >
-        <MaterialCommunityIcons name="crosshairs-gps" size={22} color={colors.primaryDark} />
-      </Pressable>
+      {/* Controles do mapa (escondidos enquanto a prévia ocupa a parte de baixo) */}
+      {!selectedPoint && (
+        <View style={[styles.fabColumn, { bottom: spacing.lg }]} pointerEvents="box-none">
+          <Pressable
+            onPress={handleRecenter}
+            style={({ pressed }) => [styles.fab, pressed && { backgroundColor: colors.backgroundAlt }]}
+            accessibilityRole="button"
+            accessibilityLabel="Centralizar mapa na sua região"
+          >
+            <MaterialCommunityIcons name="crosshairs-gps" size={22} color={colors.primaryDark} />
+          </Pressable>
+        </View>
+      )}
 
       {selectedPoint && (
         <PointPreviewCard
+          key={selectedPoint.id}
           point={selectedPoint}
-          onClose={() => setSelectedPoint(null)}
+          summary={summaries[selectedPoint.id]}
+          estimate={estimates[selectedPoint.id]}
+          vehicle={vehicle}
+          onClose={() => setSelectedId(null)}
           onViewDetails={(id) => navigation.navigate("PointDetail", { pointId: id })}
+          onDirections={handleDirections}
         />
       )}
 
       <FilterSheet
-        visible={filterSheetVisible}
+        visible={sheet === "filters"}
         filters={filters}
         onChange={setFilters}
         onClear={clearFilters}
         onClose={handleCloseFilters}
         resultCount={filteredPoints.length}
+        vehicle={vehicle}
+        onConfigureVehicle={() => {
+          setSheet(null);
+          navigation.navigate("ProfileTab");
+        }}
+      />
+      <MapLegendSheet visible={sheet === "legend"} onClose={() => setSheet(null)} />
+      <BatterySheet
+        visible={sheet === "battery"}
+        onClose={() => setSheet(null)}
+        vehicle={vehicle}
+        batteryPct={batteryPct}
+        targetPct={targetPct}
+        onChange={updateSettings}
+        onChangeVehicle={() => {
+          setSheet(null);
+          navigation.navigate("ProfileTab");
+        }}
       />
     </View>
   );
@@ -166,30 +304,48 @@ export default function MapScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  topOverlay: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    top: 0,
-    paddingHorizontal: spacing.lg,
-  },
-  brandRow: {
+  topOverlay: { position: "absolute", left: 0, right: 0, top: 0, paddingHorizontal: spacing.lg },
+  topOverlayWide: { right: undefined, width: 460 },
+  brandRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.sm },
+  brand: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: spacing.sm,
+    backgroundColor: "rgba(255,255,255,0.92)",
+    borderRadius: radius.pill,
+    paddingLeft: 6,
+    paddingRight: spacing.md,
+    height: 38,
+    ...shadow.sm,
   },
   logoDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.primary,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.primaryDark,
     alignItems: "center",
     justifyContent: "center",
   },
-  searchRow: {
+  vehiclePill: {
     flexDirection: "row",
     alignItems: "center",
+    backgroundColor: colors.surface,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    minHeight: minTouchTarget,
+    maxWidth: 190,
+    ...shadow.sm,
   },
+  roundBtn: {
+    width: minTouchTarget,
+    height: minTouchTarget,
+    borderRadius: minTouchTarget / 2,
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: spacing.sm,
+    ...shadow.sm,
+  },
+  searchRow: { flexDirection: "row", alignItems: "center" },
   fakeSearchBar: {
     flex: 1,
     flexDirection: "row",
@@ -197,56 +353,40 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: minTouchTarget,
+    minHeight: minTouchTarget + 4,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: colors.shadow,
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
+    ...shadow.md,
   },
   filterBtn: {
-    width: minTouchTarget,
-    height: minTouchTarget,
+    width: minTouchTarget + 4,
+    height: minTouchTarget + 4,
     borderRadius: radius.md,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primaryDark,
     alignItems: "center",
     justifyContent: "center",
     marginLeft: spacing.sm,
+    ...shadow.md,
   },
-  filterBadge: {
-    position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: colors.spark,
+  resultPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 3,
-    borderWidth: 2,
-    borderColor: colors.background,
+    backgroundColor: colors.surfaceDark,
+    borderRadius: radius.pill,
+    paddingLeft: spacing.md,
+    marginTop: spacing.xs,
+    ...shadow.sm,
   },
-  filterBadgeText: {
-    color: colors.surfaceDark,
-    fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
-  },
-  recenterBtn: {
-    position: "absolute",
-    right: spacing.lg,
-    width: minTouchTarget,
-    height: minTouchTarget,
+  clearBtn: { minHeight: minTouchTarget, justifyContent: "center", paddingHorizontal: spacing.md },
+  fabColumn: { position: "absolute", right: spacing.lg, alignItems: "flex-end" },
+  fab: {
+    width: minTouchTarget + 4,
+    height: minTouchTarget + 4,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: colors.shadow,
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
+    ...shadow.md,
   },
 });

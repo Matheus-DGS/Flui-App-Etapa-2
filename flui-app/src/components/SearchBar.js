@@ -1,25 +1,37 @@
-import React from "react";
+import React, { forwardRef } from "react";
 import { View, TextInput, Pressable, Text, StyleSheet } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { colors } from "../theme/colors";
-import { type as typography } from "../theme/typography";
-import { spacing, radius, minTouchTarget } from "../theme/spacing";
+import { type as typography, fonts } from "../theme/typography";
+import { spacing, radius, minTouchTarget, shadow } from "../theme/spacing";
+import haptics from "../utils/haptics";
 
-export default function SearchBar({
-  value,
-  onChangeText,
-  onSubmitEditing,
-  editable = true,
-  placeholder = "Buscar por local ou endereço",
-  onPressFilter,
-  activeFilterCount = 0,
-  autoFocus = false,
-}) {
+const SearchBar = forwardRef(function SearchBar(
+  {
+    value,
+    onChangeText,
+    onSubmitEditing,
+    editable = true,
+    placeholder = "Buscar por local, endereço ou operador",
+    onPressFilter,
+    onBack,
+    activeFilterCount = 0,
+    autoFocus = false,
+  },
+  ref,
+) {
   return (
     <View style={styles.row}>
       <View style={styles.inputWrapper}>
-        <MaterialCommunityIcons name="magnify" size={20} color={colors.textSecondary} />
+        {onBack ? (
+          <Pressable onPress={onBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Voltar">
+            <MaterialCommunityIcons name="arrow-left" size={22} color={colors.textPrimary} />
+          </Pressable>
+        ) : (
+          <MaterialCommunityIcons name="magnify" size={20} color={colors.textSecondary} />
+        )}
         <TextInput
+          ref={ref}
           value={value}
           onChangeText={onChangeText}
           onSubmitEditing={onSubmitEditing}
@@ -30,13 +42,14 @@ export default function SearchBar({
           allowFontScaling
           returnKeyType="search"
           autoFocus={autoFocus}
+          autoCorrect={false}
           accessibilityLabel="Campo de busca de pontos de recarga"
-          accessibilityHint="Digite o nome do local ou endereço para buscar"
+          accessibilityHint="Digite o nome do local, endereço ou operador"
         />
         {value?.length > 0 && (
           <Pressable
             onPress={() => onChangeText("")}
-            hitSlop={10}
+            style={styles.clearBtn}
             accessibilityRole="button"
             accessibilityLabel="Limpar busca"
           >
@@ -47,20 +60,19 @@ export default function SearchBar({
 
       {onPressFilter && (
         <Pressable
-          onPress={onPressFilter}
-          style={styles.filterBtn}
+          onPress={() => {
+            haptics.light();
+            onPressFilter();
+          }}
+          style={({ pressed }) => [styles.filterBtn, pressed && { opacity: 0.85 }]}
           accessibilityRole="button"
-          accessibilityLabel={
-            activeFilterCount > 0
-              ? `Filtros, ${activeFilterCount} ativos`
-              : "Filtros"
-          }
-          accessibilityHint="Abre as opções de filtro de busca"
+          accessibilityLabel={activeFilterCount > 0 ? `Filtros, ${activeFilterCount} ativos` : "Filtros"}
+          accessibilityHint="Abre as opções de filtro e ordenação"
         >
           <MaterialCommunityIcons name="tune-variant" size={20} color={colors.white} />
           {activeFilterCount > 0 && (
             <View style={styles.badge}>
-              <Text style={styles.badgeText} allowFontScaling>
+              <Text style={styles.badgeText} maxFontSizeMultiplier={1.2}>
                 {activeFilterCount}
               </Text>
             </View>
@@ -69,13 +81,23 @@ export default function SearchBar({
       )}
     </View>
   );
+});
+
+export default SearchBar;
+
+export function FilterCountBadge({ count }) {
+  if (!count) return null;
+  return (
+    <View style={styles.badge}>
+      <Text style={styles.badgeText} maxFontSizeMultiplier={1.2}>
+        {count}
+      </Text>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
+  row: { flexDirection: "row", alignItems: "center" },
   inputWrapper: {
     flex: 1,
     flexDirection: "row",
@@ -83,47 +105,43 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: minTouchTarget,
+    minHeight: minTouchTarget + 4,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: colors.shadow,
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
+    ...shadow.sm,
   },
-  input: {
-    flex: 1,
-    marginLeft: spacing.sm,
-    color: colors.textPrimary,
-    height: "100%",
-  },
-  filterBtn: {
+  backBtn: { width: minTouchTarget - 8, height: minTouchTarget, justifyContent: "center", marginLeft: -spacing.xs },
+  clearBtn: {
     width: minTouchTarget,
     height: minTouchTarget,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: -spacing.md,
+  },
+  input: { flex: 1, marginLeft: spacing.sm, color: colors.textPrimary, minHeight: minTouchTarget, paddingVertical: 0 },
+  filterBtn: {
+    width: minTouchTarget + 4,
+    height: minTouchTarget + 4,
     borderRadius: radius.md,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primaryDark,
     alignItems: "center",
     justifyContent: "center",
     marginLeft: spacing.sm,
+    ...shadow.sm,
   },
   badge: {
     position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
+    top: -5,
+    right: -5,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
     backgroundColor: colors.spark,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 3,
+    paddingHorizontal: 4,
     borderWidth: 2,
     borderColor: colors.background,
   },
-  badgeText: {
-    color: colors.surfaceDark,
-    fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
-  },
+  badgeText: { color: colors.surfaceDark, fontSize: 11, fontFamily: fonts.bodySemiBold },
 });

@@ -17,35 +17,62 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { colors } from "./src/theme/colors";
 import { type as typography } from "./src/theme/typography";
+import { SettingsProvider, useSettings } from "./src/context/SettingsContext";
+import { ReviewsProvider } from "./src/context/ReviewsContext";
+import { FavoritesProvider } from "./src/context/FavoritesContext";
+import { HistoryProvider } from "./src/context/HistoryContext";
 import { FiltersProvider } from "./src/context/FiltersContext";
+import { ToastProvider } from "./src/context/ToastContext";
 import AppNavigator from "./src/navigation/AppNavigator";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-function BrandedLoader() {
-  // Pequeno "pulso de energia" no logo enquanto as fontes carregam —
-  // a primeira impressão de movimento do app, reforçando a identidade
-  // "Flui" (fluxo/energia) já no instante de abertura.
+function BrandedLoader({ reduceMotion = false }) {
+  // Pequeno "pulso de energia" no logo enquanto fontes e dados salvos
+  // carregam — a primeira impressão de movimento do app, reforçando a
+  // identidade "Flui" (fluxo/energia) já no instante de abertura.
   const scale = useSharedValue(1);
 
   useEffect(() => {
+    if (reduceMotion) return;
     scale.value = withRepeat(
       withSequence(withTiming(1.12, { duration: 550 }), withTiming(1, { duration: 550 })),
       -1,
-      true
+      true,
     );
-  }, []);
+  }, [reduceMotion]);
 
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   return (
-    <View style={styles.loaderContainer}>
+    <View style={styles.loaderContainer} accessible accessibilityLabel="Flui, carregando pontos de recarga">
       <Animated.View style={[styles.loaderLogo, animatedStyle]}>
         <MaterialCommunityIcons name="lightning-bolt" size={30} color={colors.white} />
       </Animated.View>
       <Text style={[typography.h2, { color: colors.textOnDark, marginTop: 16 }]}>Flui</Text>
       <Text style={{ color: colors.textOnDarkMuted, marginTop: 4 }}>carregando pontos de recarga…</Text>
     </View>
+  );
+}
+
+// Espera as preferências salvas (onboarding, carro, "reduzir animações")
+// antes de desenhar a navegação, para não piscar a tela errada.
+function Root() {
+  const { ready, reduceMotion } = useSettings();
+  if (!ready) return <BrandedLoader reduceMotion={reduceMotion} />;
+  return (
+    <ReviewsProvider>
+      <FavoritesProvider>
+        <HistoryProvider>
+          <FiltersProvider>
+            <ToastProvider>
+              <StatusBar style="dark" />
+              <AppNavigator />
+            </ToastProvider>
+          </FiltersProvider>
+        </HistoryProvider>
+      </FavoritesProvider>
+    </ReviewsProvider>
   );
 }
 
@@ -60,22 +87,19 @@ export default function App() {
   });
 
   const onLayoutRootView = useCallback(async () => {
-    if (fontsLoaded) {
-      await SplashScreen.hideAsync().catch(() => {});
-    }
-  }, [fontsLoaded]);
-
-  if (!fontsLoaded) {
-    return <BrandedLoader />;
-  }
+    await SplashScreen.hideAsync().catch(() => {});
+  }, []);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }} onLayout={onLayoutRootView}>
       <SafeAreaProvider>
-        <FiltersProvider>
-          <StatusBar style="dark" />
-          <AppNavigator />
-        </FiltersProvider>
+        {fontsLoaded ? (
+          <SettingsProvider>
+            <Root />
+          </SettingsProvider>
+        ) : (
+          <BrandedLoader />
+        )}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -92,7 +116,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primaryDark,
     alignItems: "center",
     justifyContent: "center",
   },
